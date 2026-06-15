@@ -1,0 +1,1 @@
+ALTER TABLE university_reference ADD COLUMN school_province TEXT;
