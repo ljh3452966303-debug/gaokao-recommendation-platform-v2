@@ -82,27 +82,58 @@ function sortByProximity(recs: Rec[]): Rec[] {
   );
 }
 
-async function fetchAllRows(province: string | null): Promise<{ rows: DbRow[]; error: string | null }> {
-  const all: DbRow[] = [];
-  let from = 0;
-  while (true) {
-    let q = supabase
-      .from('admission_records')
-      .select('university_name, subject_requirement, min_score, rank, province')
-      .not('university_name', 'is', null)
-      .range(from, from + PAGE_SIZE - 1);
-    if (province) q = q.in('province', [province, '全国']);
-    const { data, error } = await q;
-    if (error) return { rows: [], error: error.message };
-    if (!data || data.length === 0) break;
-    all.push(...(data as DbRow[]));
-    if (data.length < PAGE_SIZE) break;
-    from += PAGE_SIZE;
+async function fetchAllRows(
+  province: string | null,
+  score: number
+): Promise<{ rows: DbRow[]; error: string | null }> {
+
+  let q = supabase
+    .from('admission_records')
+    .select(
+      'university_name, subject_requirement, min_score, rank, province'
+    )
+    .not('university_name', 'is', null)
+    .gte('min_score', score - 100)
+    .lte('min_score', score + 50)
+    .order('min_score', { ascending: false })
+    .limit(1500);
+
+  if (province) {
+    q = q.eq('province', province);
   }
-  return { rows: all, error: null };
+
+  const { data, error } = await q;
+
+  if (error) {
+    return {
+      rows: [],
+      error: error.message,
+    };
+  }
+
+  return {
+    rows: (data ?? []) as DbRow[],
+    error: null,
+  };
 }
+let universityProvinceCache: Map<string, string> | null = null;
+
+const recommendationCache = new Map<
+  string,
+  {
+    reach: Rec[];
+    match: Rec[];
+    safety: Rec[];
+  }
+>();
+
 
 async function fetchUniversityProvinces(): Promise<Map<string, string>> {
+
+  if (universityProvinceCache) {
+    return universityProvinceCache;
+  }
+
   const map = new Map<string, string>();
   let from = 0;
   while (true) {
@@ -119,6 +150,7 @@ async function fetchUniversityProvinces(): Promise<Map<string, string>> {
     if (data.length < PAGE_SIZE) break;
     from += PAGE_SIZE;
   }
+  universityProvinceCache = map;
   return map;
 }
 
@@ -175,11 +207,32 @@ export default function RecommendationPage() {
     setIsSubmitting(true);
     setFetchError(null);
     setReach([]); setMatch([]); setSafety([]);
+   const scoreBucket = Number(score);
+
+  const cacheKey =
+    (province || "") +
+    "|" +
+    scoreBucket +
+    "|" +
+    [...selectedSubjects]
+      .sort()
+      .join(",");
+    const cached =
+    recommendationCache.get(cacheKey);
+
+  if (cached) {
+    setReach(cached.reach);
+    setMatch(cached.match);
+    setSafety(cached.safety);
+
+    setIsSubmitting(false);
+    return;
+  }
 
     const S = Number(score);
 
     const [{ rows, error: err1 }, uniProvinceMap] = await Promise.all([
-      fetchAllRows(province || null),
+      fetchAllRows(province || null,S),
       fetchUniversityProvinces(),
     ]);
 
@@ -187,7 +240,7 @@ export default function RecommendationPage() {
 
     let workRows = rows;
     if (workRows.length === 0) {
-      const { rows: all, error: err2 } = await fetchAllRows(null);
+      const { rows: all, error: err2 } = await fetchAllRows(null, S);
       if (err2) { setFetchError(err2); setIsSubmitting(false); return; }
       workRows = all;
     }
@@ -196,17 +249,107 @@ export default function RecommendationPage() {
     if (filtered.length === 0) filtered = workRows;
 
     const deduped = dedupByUniversity(filtered, S);
+    const  rankedRecs= sortByProximity(
+  deduped.map(r => toRec(r, S, province, uniProvinceMap))
+);
 
-    const bucket = (lo: number, hi: number, fixedRows: number) =>
-      sortByProximity(
-        deduped
-          .filter(r => r.min_score >= lo && r.min_score <= hi)
-          .map(r => toRec(r, S, province, uniProvinceMap))
-      ).slice(0, fixedRows * 2);
+    const bucket = (
+  lo: number,
+  hi: number,
+  fixedRows: number
+) =>
+  rankedRecs
+    .filter(r => r.min_score >= lo && r.min_score <= hi)
+    .slice(0, fixedRows * 2);
+    const fillBucket = (
+  startLo: number,
+  startHi: number,
+  target: number
+) => {
+  let lo = startLo;
+  let hi = startHi;
 
-    setReach(bucket(S + 1, S + 20, 3));
-    setMatch(bucket(S - 10, S, 5));
-    setSafety(bucket(S - 30, S - 11, 6));
+  let result = bucket(lo, hi, target);
+
+  while (result.length < target && lo > 0) {
+  lo -= 50;
+  hi += 20;
+
+  result = bucket(lo, hi, target);
+}
+  return result;
+};
+
+ let reachList = fillBucket(
+  S + 1,
+  S + 20,
+  3
+);
+
+let matchList = fillBucket(
+  S - 10,
+  S,
+  5
+);
+
+let safetyList = fillBucket(
+  S - 30,
+  S - 11,
+  6
+);
+const reachNames = new Set(
+  reachList.map(r => r.university_name)
+);
+
+matchList = matchList.filter(
+  r => !reachNames.has(r.university_name)
+);
+
+if (matchList.length < 5) {
+
+  const used = new Set([
+    ...reachList.map(r => r.university_name),
+    ...matchList.map(r => r.university_name),
+  ]);
+
+  const extra = rankedRecs
+    .filter(r => !used.has(r.university_name))
+    .slice(0, 5 - matchList.length);
+
+  matchList = [...matchList, ...extra];
+}
+const usedNames = new Set([
+  ...reachList.map(r => r.university_name),
+  ...matchList.map(r => r.university_name),
+]);
+
+safetyList = safetyList.filter(
+  r => !usedNames.has(r.university_name)
+);
+if (safetyList.length < 6) {
+  const used = new Set([
+    ...reachList.map(r => r.university_name),
+    ...matchList.map(r => r.university_name),
+    ...safetyList.map(r => r.university_name),
+  ]);
+
+  const extra = rankedRecs
+  .filter(r => !used.has(r.university_name))
+  .slice(0, 6 - safetyList.length);
+
+safetyList = [...safetyList, ...extra];
+}
+setReach(reachList);
+setMatch(matchList);
+setSafety(safetyList);
+recommendationCache.set(
+  cacheKey,
+  {
+    reach: reachList,
+    match: matchList,
+    safety: safetyList,
+  }
+);
     setIsSubmitting(false);
   };
 
