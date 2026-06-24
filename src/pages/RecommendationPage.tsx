@@ -159,7 +159,7 @@ async function fetchUniversityProvinces(): Promise<Map<string, string>> {
 const SECTIONS = [
   {
     key:        'reach'  as const,
-    label:      '冲',
+    label:      '★★★',
     fixedRows:  3,
     rowBg:      '#fdeaea',
     labelColor: '#b43b2d',
@@ -168,7 +168,7 @@ const SECTIONS = [
   },
   {
     key:        'match'  as const,
-    label:      '稳',
+    label:      '★★',
     fixedRows:  5,
     rowBg:      '#eef4ff',
     labelColor: '#295fa8',
@@ -177,7 +177,7 @@ const SECTIONS = [
   },
   {
     key:        'safety' as const,
-    label:      '保',
+    label:      '★',
     fixedRows:  6,
     rowBg:      '#eef9f1',
     labelColor: '#2d8a4d',
@@ -545,21 +545,36 @@ recommendationCache.set(
                     {/* Level label — spans all rows in this section */}
                     {i === 0 && (
                       <td
-                        rowSpan={rowCount}
-                        style={{
-                          background:    cfg.rowBg,
-                          border:        `1px solid ${cfg.border}`,
-                          textAlign:     'center',
-                          verticalAlign: 'middle',
-                          color:         cfg.labelColor,
-                          fontWeight:    'bold',
-                          fontSize:      24,
-                          padding:       0,
-                          letterSpacing: 0,
-                        }}
-                      >
-                        {cfg.label}
-                      </td>
+  rowSpan={rowCount}
+  style={{
+    background:    cfg.rowBg,
+    border:        `1px solid ${cfg.border}`,
+    textAlign:     'center',
+    verticalAlign: 'middle',
+    color:         cfg.labelColor,
+    fontWeight:    'bold',
+    fontSize:      20,
+    padding:       0,
+    letterSpacing: 0,
+    lineHeight:    1.1,
+  }}
+>
+  {cfg.key === 'reach' ? (
+    <>
+      ★ ★
+      <br />
+      ★
+    </>
+  ) : cfg.key === 'match' ? (
+    <>
+      ★ ★
+    </>
+  ) : (
+    <>
+      ★
+    </>
+  )}
+</td>
                     )}
 
                     {/* Local school */}
